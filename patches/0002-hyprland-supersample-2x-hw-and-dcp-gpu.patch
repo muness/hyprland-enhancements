@@ -83,7 +83,7 @@ index fb12ee2..dc2eee2 100644
              yn(m->m_output->parsedEDID.hdrMetadata.has_value()),
              yn(m->m_output->parsedEDID.chromaticityCoords.has_value()),
 diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
-index 7775fca..133e4b7 100644
+index 7775fca..53a90af 100644
 --- a/src/output/Monitor.cpp
 +++ b/src/output/Monitor.cpp
 @@ -67,6 +67,7 @@
@@ -125,7 +125,7 @@ index 7775fca..133e4b7 100644
  
      m_output->state->setMaxBpc(RULE->m_enable10bit ? 10 : 8);
  
-@@ -996,10 +1005,50 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+@@ -996,10 +1005,48 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
          }
      }
  
@@ -133,10 +133,13 @@ index 7775fca..133e4b7 100644
 +    m_supersampleConfig      = *PSUPERSAMPLE;
 +    const auto BACKEND       = m_output->getBackend()->type();
 +    const bool DRM           = BACKEND == Aquamarine::AQ_BACKEND_DRM;
-+    const bool HARDWARE_ONLY = m_supersampleConfig == 3;
 +    const auto NORMAL_SCALE  = m_scale;
-+    const auto restoreNormalScaling = [this, NORMAL_SCALE]() {
-+        m_supersampleHw     = false;
++    const auto fallbackFromHardware = [this, NORMAL_SCALE]() {
++        // commit() replaces the oversized scanout buffer. Auto keeps rendering at 2x for GPU downsampling.
++        m_supersampleHw = false;
++        if (m_supersampleConfig != 3)
++            return;
++
 +        m_supersampleActive = false;
 +        m_pixelSize         = m_physicalSize;
 +        m_scale             = NORMAL_SCALE;
@@ -151,13 +154,8 @@ index 7775fca..133e4b7 100644
 +            m_pixelSize         = RENDER_SIZE;
 +            m_scale             = 2.F;
 +            m_supersampleHw     = DRM && m_supersampleConfig != 2;
-+            if (m_supersampleHw && !m_state.test()) {
-+                // commit() reconfigures the swapchain and replaces the rejected test buffer.
-+                if (HARDWARE_ONLY)
-+                    restoreNormalScaling();
-+                else
-+                    m_supersampleHw = false;
-+            }
++            if (m_supersampleHw && !m_state.test())
++                fallbackFromHardware();
 +        }
 +    }
 +
@@ -165,9 +163,9 @@ index 7775fca..133e4b7 100644
  
 -    if (!m_state.commit())
 +    bool committed = m_state.commit();
-+    if (!committed && HARDWARE_ONLY && m_supersampleHw) {
-+        // A successful TEST_ONLY request does not guarantee a successful real modeset.
-+        restoreNormalScaling();
++    if (!committed && m_supersampleHw) {
++        // Secondary GPUs can skip the kernel test. Retry a rejected modeset once without plane scaling.
++        fallbackFromHardware();
 +        committed = m_state.commit();
 +    }
 +    if (!committed)
@@ -177,7 +175,7 @@ index 7775fca..133e4b7 100644
  
      Vector2D xfmd     = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
      m_size            = (xfmd / m_scale).round();
-@@ -1906,7 +1955,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
+@@ -1906,7 +1953,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
  
      // Fast reject for the hot render path; full=true callers still collect
      // the remaining blockers for hyprctl/debug output below.
@@ -186,7 +184,7 @@ index 7775fca..133e4b7 100644
          reasons |= DS_BLOCK_CANDIDATE;
          if (!full)
              return reasons;
-@@ -2200,7 +2249,7 @@ bool CMonitor::shouldUseSoftwareCursors() {
+@@ -2200,7 +2247,7 @@ bool CMonitor::shouldUseSoftwareCursors() {
      static auto PNOHW      = CConfigValue<Config::INTEGER>("cursor:no_hardware_cursors");
      static auto PINVISIBLE = CConfigValue<Config::INTEGER>("cursor:invisible");
  
@@ -195,7 +193,7 @@ index 7775fca..133e4b7 100644
          return true;
  
      if (*PINVISIBLE != 0)
-@@ -2589,7 +2638,7 @@ void CMonitorState::ensureBufferPresent() {
+@@ -2589,7 +2636,7 @@ void CMonitorState::ensureBufferPresent() {
          return;
      }
  
@@ -204,7 +202,7 @@ index 7775fca..133e4b7 100644
          if (const auto params = STATE.buffer->dmabuf(); params.success && params.format == m_owner->m_drmFormat)
              return;
      }
-@@ -2637,14 +2686,15 @@ bool CMonitorState::updateSwapchain() {
+@@ -2637,14 +2684,15 @@ bool CMonitorState::updateSwapchain() {
          return true;
      }
  
