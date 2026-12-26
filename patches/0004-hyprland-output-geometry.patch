@@ -1,0 +1,149 @@
+diff --git a/src/config/lua/objects/LuaMonitor.cpp b/src/config/lua/objects/LuaMonitor.cpp
+index 8c67cb1..5aae799 100644
+--- a/src/config/lua/objects/LuaMonitor.cpp
++++ b/src/config/lua/objects/LuaMonitor.cpp
+@@ -108,9 +108,9 @@ static int monitorIndex(lua_State* L) {
+     else if (key == "serial")
+         lua_pushstring(L, mon->m_output->serial.c_str());
+     else if (key == "width")
+-        lua_pushinteger(L, sc<int>(mon->m_pixelSize.x));
++        lua_pushinteger(L, sc<int>(mon->outputPixelSize().x));
+     else if (key == "height")
+-        lua_pushinteger(L, sc<int>(mon->m_pixelSize.y));
++        lua_pushinteger(L, sc<int>(mon->outputPixelSize().y));
+     else if (key == "physical_width")
+         lua_pushinteger(L, sc<int>(mon->m_output->physicalSize.x));
+     else if (key == "physical_height")
+@@ -139,9 +139,9 @@ static int monitorIndex(lua_State* L) {
+         lua_setfield(L, -2, "y");
+     } else if (key == "size") {
+         lua_newtable(L);
+-        lua_pushinteger(L, sc<int>(mon->m_pixelSize.x));
++        lua_pushinteger(L, sc<int>(mon->outputPixelSize().x));
+         lua_setfield(L, -2, "width");
+-        lua_pushinteger(L, sc<int>(mon->m_pixelSize.y));
++        lua_pushinteger(L, sc<int>(mon->outputPixelSize().y));
+         lua_setfield(L, -2, "height");
+     } else if (key == "mode") {
+         lua_newtable(L);
+@@ -152,7 +152,7 @@ static int monitorIndex(lua_State* L) {
+         lua_pushnumber(L, sc<float>(mon->m_refreshRate));
+         lua_setfield(L, -2, "refresh_rate");
+     } else if (key == "scale")
+-        lua_pushnumber(L, mon->m_scale);
++        lua_pushnumber(L, mon->outputScale());
+     else if (key == "transform")
+         lua_pushinteger(L, sc<int>(mon->m_transform));
+     else if (key == "dpms_status")
+diff --git a/src/ipc/s1/Commands.cpp b/src/ipc/s1/Commands.cpp
+index dc2eee2..e596b72 100644
+--- a/src/ipc/s1/Commands.cpp
++++ b/src/ipc/s1/Commands.cpp
+@@ -214,6 +214,7 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
+     if (!m->m_output || m->m_id == -1)
+         return "";
+ 
++    const auto& OUTPUT_SIZE = m->outputPixelSize();
+     const auto SUPERSAMPLE = m->m_supersampleActive ?
+         std::format("{} ({:X0} -> {:X0})", m->m_supersampleHw ? "hw-kms" : "gpu-2pass", m->m_pixelSize, m->m_physicalSize) : "none";
+ 
+@@ -285,8 +286,8 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
+             escapeJSONStrings(m->m_output->make),
+             escapeJSONStrings(m->m_output->model),
+             escapeJSONStrings(m->m_output->serial),
+-            sc<int>(m->m_pixelSize.x),
+-            sc<int>(m->m_pixelSize.y),
++            sc<int>(OUTPUT_SIZE.x),
++            sc<int>(OUTPUT_SIZE.y),
+             sc<int>(m->m_output->physicalSize.x),
+             sc<int>(m->m_output->physicalSize.y),
+             m->m_refreshRate,
+@@ -304,7 +305,7 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
+             sc<int>(m->m_reservedArea.top()),
+             sc<int>(m->m_reservedArea.right()),
+             sc<int>(m->m_reservedArea.bottom()),
+-            m->m_scale,
++            m->outputScale(),
+             sc<int>(m->m_transform),
+             tf(m == Desktop::focusState()->monitor()),
+             tf(m->m_dpmsStatus),
+@@ -338,8 +339,8 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
+             "{}\n\thardwareCursorsInUse: {}\n\tsupersample: {}\n\thardwareDetails:\n\t\tbackend: {}\n\t\thdr: {}\n\t\tchroma: {}\n\t\tbt2020: {}\n\t\tvrrCapable: {}\n\n",
+             m->m_name,
+             m->m_id,
+-            sc<int>(m->m_pixelSize.x),
+-            sc<int>(m->m_pixelSize.y),
++            sc<int>(OUTPUT_SIZE.x),
++            sc<int>(OUTPUT_SIZE.y),
+             m->m_refreshRate,
+             sc<int>(m->m_position.x),
+             sc<int>(m->m_position.y),
+@@ -354,7 +355,7 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
+             sc<int>(m->m_reservedArea.top()),
+             sc<int>(m->m_reservedArea.right()),
+             sc<int>(m->m_reservedArea.bottom()),
+-            m->m_scale,
++            m->outputScale(),
+             sc<int>(m->m_transform),
+             yn(m == Desktop::focusState()->monitor()),
+             sc<int>(m->m_dpmsStatus),
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 133e4b7..3699d0e 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -1005,6 +1005,9 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+         }
+     }
+ 
++    // Keep the applied scale after validation, not the raw rule or the 2x render scale.
++    m_physicalScale = m_scale;
++
+     static auto PSUPERSAMPLE = CConfigValue<Config::INTEGER>("render:supersample_2x");
+     m_supersampleConfig      = *PSUPERSAMPLE;
+     const auto BACKEND       = m_output->getBackend()->type();
+diff --git a/src/output/Monitor.hpp b/src/output/Monitor.hpp
+index 91be0cf..1b2fc78 100644
+--- a/src/output/Monitor.hpp
++++ b/src/output/Monitor.hpp
+@@ -376,10 +376,19 @@ namespace Monitor {
+ 
+         // Clients see m_pixelSize at scale 2; the output mode keeps its native size.
+         Vector2D                            m_physicalSize      = {};
++        float                               m_physicalScale     = 1.F;
+         bool                                m_supersampleActive = false;
+         bool                                m_supersampleHw     = false;
+         int                                 m_supersampleConfig = 0;
+ 
++        // Configuration clients must be able to reapply these values as a real output mode.
++        const Vector2D& outputPixelSize() const {
++            return m_supersampleActive ? m_physicalSize : m_pixelSize;
++        }
++        float outputScale() const {
++            return m_supersampleActive ? m_physicalScale : m_scale;
++        }
++
+         // For the list lookup
+ 
+         bool operator==(const CMonitor& rhs) {
+diff --git a/src/protocols/OutputManagement.cpp b/src/protocols/OutputManagement.cpp
+index bef20ac..163ee06 100644
+--- a/src/protocols/OutputManagement.cpp
++++ b/src/protocols/OutputManagement.cpp
+@@ -134,7 +134,7 @@ void COutputHead::sendAllData() {
+     if (m_monitor->m_enabled) {
+         m_resource->sendPosition(m_monitor->m_position.x, m_monitor->m_position.y);
+         m_resource->sendTransform(m_monitor->m_transform);
+-        m_resource->sendScale(wl_fixed_from_double(m_monitor->m_scale));
++        m_resource->sendScale(wl_fixed_from_double(m_monitor->outputScale()));
+     }
+ 
+     if (!m_monitor->m_output->make.empty() && VERSION >= 2)
+@@ -186,7 +186,7 @@ void COutputHead::updateMode() {
+     if (m_monitor->m_enabled) {
+         m_resource->sendPosition(m_monitor->m_position.x, m_monitor->m_position.y);
+         m_resource->sendTransform(m_monitor->m_transform);
+-        m_resource->sendScale(wl_fixed_from_double(m_monitor->m_scale));
++        m_resource->sendScale(wl_fixed_from_double(m_monitor->outputScale()));
+     }
+ 
+     if (m_resource->version() >= 4)

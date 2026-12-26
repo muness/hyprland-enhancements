@@ -9,6 +9,7 @@ Patches for **Aquamarine** and **Hyprland** implementing Retina-style 2× supers
 | `patches/0001-aquamarine-drm-hardware-plane-scaling.patch` | Aquamarine `v0.16.0` | Exposes DRM/KMS atomic hardware display-plane scaling (`SRC_W`/`SRC_H` vs `CRTC_W`/`CRTC_H`) so a supersampled primary framebuffer can be downscaled directly by the display controller when supported. Negotiates protocol versions with the parent compositor in nested mode. |
 | `patches/0002-hyprland-supersample-2x-hw-and-dcp-gpu.patch` | Hyprland `v0.57.2` | Decouples render resolution from physical display resolution on fractional-scaled DRM monitors (`1.01 < scale < 1.99`). Clients render at true integer `2×` logical scale (e.g. `5760×3240` for a `2880×1620` logical desktop on 4K `3840×2160` @ `1.3333×`) and downsample via hardware KMS scaling (`hw-kms`) or a 2-pass separable GPU shader (`gpu-2pass`) with selectable reconstruction filters. |
 | `patches/0003-hyprland-macos-gesture-physics.patch` | Hyprland `v0.57.2` (on top of `0002`) | Native trackpad gesture and scrolling physics: logarithmic rubberband resistance (`f(x, d) = (x * d * c) / (d + c * x)`), velocity-adaptive per-vblank exponential tracking filter smoothing 90 Hz trackpad input on 240 Hz displays, sub-pixel drag positioning without redundant client configures, velocity + distance commit/cancel thresholds, edge rebound springs, virtual empty-neighbor glide, and full-desktop sliding below the top bar with a matte-black divider. |
+| `patches/0004-hyprland-output-geometry.patch` | Hyprland `v0.57.2` (requires `0002`) | Report the actual output mode and applied fractional scale to monitor configuration tools instead of the internal 2× render buffer. Works with hardware and GPU downsampling. |
 
 ### Utilities
 
@@ -54,7 +55,10 @@ git -C aquamarine apply /path/to/hyprland-enhancements/patches/0001-aquamarine-d
 git clone --branch v0.57.2 --depth 1 https://github.com/hyprwm/Hyprland.git
 git -C Hyprland apply /path/to/hyprland-enhancements/patches/0002-hyprland-supersample-2x-hw-and-dcp-gpu.patch
 git -C Hyprland apply /path/to/hyprland-enhancements/patches/0003-hyprland-macos-gesture-physics.patch
+git -C Hyprland apply /path/to/hyprland-enhancements/patches/0004-hyprland-output-geometry.patch
 ```
+
+With `0004`, `hyprctl monitors` (text and JSON), Lua monitor dimensions and scale, and Wayland output management agree on the display settings. For example, `hyprmoncfg` can save and reapply `3024×1964` at `1.33333×` instead of trying to set `4536×2946` at `2×`. The `supersample` line still shows the render size and downsampling path. Applications still render at 2× when supersampling is active.
 
 ## Related Repositories
 
