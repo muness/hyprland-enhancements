@@ -46,6 +46,24 @@ index 6af7b93..fd74d8a 100644
              TRACE(backend->log(AQ_LOG_TRACE, std::format("  > binding to global: {} (version {}) with id {}", name, 4, id)));
              waylandState.dmabuf =
                  makeShared<CCZwpLinuxDmabufV1>((wl_proxy*)wl_registry_bind((wl_registry*)waylandState.registry->resource(), id, &zwp_linux_dmabuf_v1_interface, 4));
+diff --git a/src/backend/drm/DRM.cpp b/src/backend/drm/DRM.cpp
+index 688ed97..ee2dca7 100644
+--- a/src/backend/drm/DRM.cpp
++++ b/src/backend/drm/DRM.cpp
+@@ -2597,6 +2597,13 @@ bool Aquamarine::CDRMOutput::commitState(bool onlyTest) {
+     if (!MODE) // modeless commits are invalid
+         return false;
+ 
++    // Legacy KMS cannot scale the primary plane. A mode-sized swapchain can still replace a stale buffer during a modeset below.
++    if (!backend->atomic && STATE.enabled && STATE.buffer && STATE.buffer->size != MODE->pixelSize &&
++        !(NEEDS_RECONFIG && swapchain && swapchain->currentOptions().size == MODE->pixelSize)) {
++        backend->backend->log(AQ_LOG_ERROR, "drm: Primary plane scaling requires atomic modesetting");
++        return false;
++    }
++
+     uint32_t flags = 0;
+ 
+     if (!onlyTest) {
 diff --git a/src/backend/drm/impl/Atomic.cpp b/src/backend/drm/impl/Atomic.cpp
 index 350dd95..76d0019 100644
 --- a/src/backend/drm/impl/Atomic.cpp
@@ -107,3 +125,21 @@ index 350dd95..76d0019 100644
              if (drmModeCreatePropertyBlob(connector->backend->gpu->fd, rects.data(), sizeof(pixman_box32_t) * rects.size(), &data.atomic.fbDamage)) {
                  connector->backend->backend->log(AQ_LOG_ERROR, "atomic drm: failed to create a damage blob");
                  return false;
+diff --git a/src/backend/drm/impl/Legacy.cpp b/src/backend/drm/impl/Legacy.cpp
+index 5c30486..15e3a08 100644
+--- a/src/backend/drm/impl/Legacy.cpp
++++ b/src/backend/drm/impl/Legacy.cpp
+@@ -144,7 +144,12 @@ bool Aquamarine::CDRMLegacyImpl::commitInternal(Hyprutils::Memory::CSharedPointe
+ }
+ 
+ bool Aquamarine::CDRMLegacyImpl::testInternal(Hyprutils::Memory::CSharedPointer<SDRMConnector> connector, SDRMConnectorCommitData& data) {
+-    return true; // TODO: lol
++    // A modeset may have replaced a stale buffer, or a secondary GPU may have blitted it.
++    // Legacy KMS must scan out the final framebuffer at its own size.
++    if (!data.enabled || !data.mainFB)
++        return true;
++
++    return data.mainFB->buffer->size == Vector2D{data.modeInfo.hdisplay, data.modeInfo.vdisplay};
+ }
+ 
+ bool Aquamarine::CDRMLegacyImpl::commit(Hyprutils::Memory::CSharedPointer<SDRMConnector> connector, SDRMConnectorCommitData& data) {
