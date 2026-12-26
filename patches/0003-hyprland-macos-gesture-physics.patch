@@ -1315,7 +1315,7 @@ index a0ff175..87967cd 100644
          m_sessionID = g_pUnifiedWorkspaceSwipe->sessionID();
  }
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index d164420..fae608f 100644
+index d164420..a7f44d5 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
 @@ -12,6 +12,7 @@
@@ -1417,7 +1417,7 @@ index d164420..fae608f 100644
  void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& time, const Vector2D& translate,
                                                   const float& scale) {
      renderAllClientsForWorkspace(ctx, pMonitor, pWorkspace, time, eSceneMode::MONITOR, translate, scale);
-@@ -1255,20 +1305,58 @@ void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR
+@@ -1255,20 +1305,65 @@ void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR
          return;
      }
  
@@ -1426,6 +1426,7 @@ index d164420..fae608f 100644
 +    std::vector<SSlidingDesktop> desktops;
      if LIKELY (sceneIncludesShell(mode) && !*PXPMODE) {
 -        renderMonitorBackground(ctx, pMonitor, time, SHELL_WORKSPACE, mode);
++        CBox barClip{};
 +        // A workspace capture is a standalone scene, not a view of the monitor's transition.
 +        if (mode == eSceneMode::MONITOR && pWorkspace->type() != Workspace::eWorkspaceType::SPECIAL) {
 +            const auto size     = pMonitor->m_transformedSize;
@@ -1448,8 +1449,10 @@ index d164420..fae608f 100644
 +
 +                for (const auto& desktop : desktops)
 +                    drawWallpaper(desktop.offset, desktop.clip);
-+                if (bar > 0)
-+                    drawWallpaper({}, {0, 0, size.x, bar});
++                if (bar > 0) {
++                    barClip = CBox{0, 0, size.x, bar};
++                    drawWallpaper({}, barClip);
++                }
 +
 +                renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_LAYER_BACKGROUND, SHELL_WORKSPACE, mode);
 +            }
@@ -1467,10 +1470,14 @@ index d164420..fae608f 100644
 +            for (const auto& ls : bottom)
 +                renderLayer(ctx, ls.lock(), pMonitor, time, false, false, mode != eSceneMode::MONITOR);
 +        } else {
-+            for (const auto& desktop : desktops) {
++            const auto drawBottom = [&](const Vector2D& offset, const CBox& clip) {
 +                for (const auto& ls : bottom)
-+                    renderLayer(ctx, ls.lock(), pMonitor, time, false, false, false, desktop.offset, desktop.clip);
-+            }
++                    renderLayer(ctx, ls.lock(), pMonitor, time, false, false, false, offset, clip);
++            };
++            for (const auto& desktop : desktops)
++                drawBottom(desktop.offset, desktop.clip);
++            if (barClip.h > 0)
++                drawBottom({}, barClip);
          }
          renderFadeouts(ctx, pMonitor, Desktop::FADEOUT_PLANE_LAYER_BOTTOM, SHELL_WORKSPACE, mode);
      }
@@ -1482,7 +1489,7 @@ index d164420..fae608f 100644
          addPassElement(ctx, makeUnique<CPreBlurElement>());
  
      if UNLIKELY /* subjective? */ (Fullscreen::controller()->hasFullscreen(pWorkspace))
-@@ -1461,22 +1549,32 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
+@@ -1461,22 +1556,32 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
      return backgroundTexture;
  }
  
@@ -1519,7 +1526,7 @@ index d164420..fae608f 100644
          else {
              CTexPassElement::SRenderData data;
              const double                 MONRATIO = pMonitor->m_transformedSize.x / pMonitor->m_transformedSize.y;
-@@ -1493,11 +1591,12 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
+@@ -1493,11 +1598,12 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
              }
  
              if (MONRATIO != WPRATIO)
@@ -1536,7 +1543,7 @@ index d164420..fae608f 100644
              addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
          }
      }
-@@ -1510,8 +1609,10 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
+@@ -1510,8 +1616,10 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
  
          if (pMonitor->m_splash) {
              CTexPassElement::SRenderData data;
